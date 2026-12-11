@@ -29,12 +29,15 @@ def _strip_ansi(text: str) -> str:
 
 # MA2 `list fixture` rows look like:
 #   Fixture   1 HY B-EYE K25 1   1      1      32 Zoom Wash 1240 18 Channel   1.001  No  ...
+#   Fixture   1 STROBE        1      -      10 Mega Strobe 5000 2 channel     2.500  No  ...
 # Columns: Fixture <page> <name with spaces>  <fixid>  <chaid>  <type with spaces>  <patch>
 # Boundaries between columns are 3+ whitespace (the alignment padding); the
 # name and type columns themselves may contain single spaces.
+# The ChaId column shows "-" on patched fixtures too (observed live on
+# 3.9.63.11, show "jael 2026 - saucisse"), so it accepts digits or a dash.
 _FIXTURE_ROW_RE = re.compile(
     r"^Fixture\s+\d+\s+(?P<name>\S.+?)\s{2,}"
-    r"(?P<id>\d+)\s+\d+\s+(?P<type>\S.+?)\s{2,}"
+    r"(?P<id>\d+)\s+(?:\d+|-)\s+(?P<type>\S.+?)\s{2,}"
     r"(?P<patch>\d+\.\d{3})",
     re.MULTILINE,
 )
