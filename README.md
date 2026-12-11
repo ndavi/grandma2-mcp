@@ -1,6 +1,6 @@
 ---
 title: grandMA2 MCP
-description: MCP server for grandMA2 lighting consoles — 244 MCP tools via Telnet
+description: MCP server for grandMA2 lighting consoles — 245 MCP tools via Telnet
 version: 1.3.1
 created: 2026-04-02T00:00:00Z
 last_updated: 2026-10-11T20:40:46Z
@@ -27,7 +27,7 @@ last_updated: 2026-10-11T20:40:46Z
 Built for live production. Pairs with [Resolume MCP](https://github.com/drohi-r/resolume-mcp), [MADRIX MCP](https://github.com/drohi-r/madrix-mcp), [Companion MCP](https://github.com/drohi-r/companion-mcp), and [Beyond MCP](https://github.com/drohi-r/beyond-mcp) for full AI-driven show control.
 
 <table>
-<tr><td><b>Agent Harness</b></td><td>244 MCP tools covering every grandMA2 operation — playback, programming, user management, show files, busking, and more. Connect any MCP-compatible AI assistant and start controlling the console immediately.</td></tr>
+<tr><td><b>Agent Harness</b></td><td>245 MCP tools covering every grandMA2 operation — playback, programming, user management, show files, busking, and more. Connect any MCP-compatible AI assistant and start controlling the console immediately.</td></tr>
 <tr><td><b>Embedded Agent Core</b></td><td>Orchestrator, task decomposer, working + long-term memory, and a skill registry with self-improvement suggestions. Inject a real LLM client and it becomes a fully autonomous lighting agent that plans, executes, remembers, and learns.</td></tr>
 <tr><td><b>Layered safety gate</b></td><td>Three risk tiers enforced before any command reaches the console: <code>SAFE_READ</code> (always allowed), <code>SAFE_WRITE</code> (standard mode), <code>DESTRUCTIVE</code> (blocked until <code>confirm_destructive=True</code>). Line-break injection rejected at the transport layer.</td></tr>
 <tr><td><b>A closed learning loop</b></td><td>Every tool call recorded to <code>tool_invocations</code>. SkillImprover surfaces repair suggestions from failure patterns and promotion candidates from high-quality sessions. Skills are versioned playbooks with full lineage tracking.</td></tr>
@@ -172,7 +172,7 @@ GMA_USER=administrator     # default: administrator
 GMA_PASSWORD=admin         # default: admin
 GMA_PORT=30000             # default: 30000 (30001 = read-only)
 GMA_SAFETY_LEVEL=standard  # standard (default), admin, or read-only
-GMA_TOOL_PROFILE=full      # core (28 tools), standard (104) or full (244, default)
+GMA_TOOL_PROFILE=full      # core (28 tools), standard (104) or full (245, default)
 GMA_ELICIT_CONFIRM=1       # 0 = never open confirm dialogs for destructive calls
 GMA_MAX_REPLY_CHARS=20000  # cap on raw console text returned per reply
 LOG_LEVEL=INFO             # default: INFO
@@ -192,11 +192,11 @@ RAG_EMBED_DIMENSIONS=1536                     # vector dimensions
 | `standard` | `SAFE_READ` + `SAFE_WRITE` allowed; `DESTRUCTIVE` requires `confirm_destructive=True` |
 | `admin` | All commands allowed without confirmation |
 
-`GMA_TOOL_PROFILE` trims what MCP clients see when they load every tool schema up front (about 40k tokens for all 244). `run_agent_goal` can still use every tool. See [doc/tool-surface-tiers.md](doc/tool-surface-tiers.md).
+`GMA_TOOL_PROFILE` trims what MCP clients see when they load every tool schema up front (about 40k tokens for all 245). `run_agent_goal` can still use every tool. See [doc/tool-surface-tiers.md](doc/tool-surface-tiers.md).
 
 ## MCP Tools
 
-The server exposes **244 tools** to MCP clients, grouped into 15 categories plus an agentic orchestration layer:
+The server exposes **245 tools** to MCP clients, grouped into 15 categories plus an agentic orchestration layer:
 
 <details>
 <summary><strong>🧭 Navigation & Inspection</strong> — 4 tools</summary>

@@ -738,6 +738,7 @@ from src.mcp_tools.fixture_types import (
     analyze_patch_types as analyze_patch_types,
     create_presets_for_patch as create_presets_for_patch,
     renumber_fixtures as renumber_fixtures,
+    resolve_fixture_functions as resolve_fixture_functions,
     run_preset_plugin as run_preset_plugin,
     select_fixtures_by_type_order as select_fixtures_by_type_order,
     verify_fixture_id_blocks as verify_fixture_id_blocks,

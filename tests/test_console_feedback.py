@@ -49,6 +49,23 @@ class TestFindConsoleErrors:
         assert find_console_errors(raw) == []
         assert find_console_warnings(raw) == ["NO OBJECTS FOUND"]
 
+    def test_live_cd_rejection_form_is_detected(self):
+        # Exact "cd 999" rejection under FixtureTypes, live 3.9.63.11 (probe
+        # 2026-12-11, escaped form faithful to the bits): mixed-case "Error",
+        # no space before the colon, "\n\r" line joins, prompt without a
+        # trailing newline. Detected as-is — no pattern extension needed.
+        raw = (
+            "Executing : ChangeDest 999\n\r"
+            "Error : ChangeDest 999\n\r"
+            "Error #72: COMMAND NOT EXECUTED\n\r"
+            "\rEditSetup/FixtureTypes 3 >"
+        )
+        errors = find_console_errors(raw)
+        assert len(errors) == 1
+        assert errors[0].code == 72
+        assert errors[0].message == "COMMAND NOT EXECUTED"
+        assert errors[0].kind == "rejected"
+
 
 class TestAnnotateToolResult:
     def test_console_error_marks_failure_and_sets_error(self):

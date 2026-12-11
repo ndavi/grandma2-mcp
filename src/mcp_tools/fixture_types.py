@@ -501,3 +501,144 @@ async def create_presets_for_patch(
     envelope["executed_presets"] = executed
     envelope["blocked"] = False
     return json.dumps(envelope, indent=2)
+
+
+@mcp.tool()
+@require_scope(OAuthScope.STATE_READ)
+@_handle_errors
+async def resolve_fixture_functions(
+    fixture_type_ids: int | list[int],
+    queries: list[str],
+    position: float = 0.5,
+) -> str:
+    """
+    Resolve named fixture functions to per-type At values, live (SAFE_READ).
+
+    Reads each fixture type's channel-function model from the console's
+    EditSetup tree (cd / → EditSetup → FixtureTypes → <id> → 1 → 1 Main
+    Module, then per ChannelType and per ChannelFunction → list; ~45 list
+    round-trips per type, successful reads cached in memory per type id) and
+    resolves every query — open, closed, strobe, iris, frost, prism, random,
+    or any named slot — to the (attribute, At %) this type needs for that
+    function at the given position within the function's range. Per type,
+    resolved queries return {"attribute", "at_percent"}; queries the type
+    does not support are listed explicitly under "unsupported". From/To come
+    straight from the console in % 0-100 (identical to the MA2 XML schema —
+    no rescaling). Read-only: does not extend create_presets_for_patch or
+    analyze_patch_types.
+
+    Selection (decision B, Nico 2026-12-11): when several named sets match a
+    query, "open" picks the highest range and "closed" the lowest (a query
+    containing both words resolves as "closed"); other queries keep the first
+    match. Every resolution carries permanent transparency: "set" (chosen set
+    name) whenever the match is a named set, and "function" (parent function
+    number — the cd target under the ChannelType node — or its name when the
+    profile carries no number) whenever the matched function is known; band
+    and fallback resolutions carry no "set". "alternatives" (the candidates
+    that also matched: set, function, at_percent) appears only when several
+    sets matched.
+
+    Limitations: live Main Module rows carry no feature column, so SHUTTER
+    scoping is synthesised from the attribute name and BEAM1 grouping
+    (iris/frost) is not reconstructed — iris/frost queries scan all
+    attributes; "[automatic]" profiles with generic "entry N" slots still
+    resolve through the resolver's range-based fallback.
+
+    Args:
+        fixture_type_ids: One fixture type id, or a list of them.
+        queries: Named functions to resolve, e.g. ["open", "closed",
+            "strobe", "iris", "frost", "prism", "random"].
+        position: 0..1 within a band query's range (strobe slow=0, fast=1)
+            or within a single-function attribute (iris/frost amount).
+            Default 0.5 (midpoint).
+
+    Returns:
+        str: JSON with position, queries, types (per type: resolutions —
+        {"attribute", "at_percent"} plus "set"/"function" whenever available
+        and "alternatives" on ambiguous matches — unsupported, or status/error
+        when the read failed), risk_tier.
+    """
+    from src.console_profiles import read_fixture_profile
+
+    # -- input validation (explicit errors, no console traffic) --
+    if isinstance(fixture_type_ids, list):
+        type_ids = fixture_type_ids
+    elif isinstance(fixture_type_ids, int) and not isinstance(fixture_type_ids, bool):
+        type_ids = [fixture_type_ids]
+    else:
+        type_ids = []
+    if not type_ids or any(
+        not isinstance(t, int) or isinstance(t, bool) or t < 1 for t in type_ids
+    ):
+        return json.dumps({
+            "error": "fixture_type_ids must be a positive int or a list of positive ints",
+            "risk_tier": "SAFE_READ",
+        }, indent=2)
+
+    raw_queries = queries if isinstance(queries, list) else []
+    if not raw_queries or any(
+        not isinstance(q, str) or not q.strip() for q in raw_queries
+    ):
+        return json.dumps({
+            "error": "queries must be a non-empty list of function names",
+            "risk_tier": "SAFE_READ",
+        }, indent=2)
+    queries = list(dict.fromkeys(q.strip() for q in raw_queries))
+
+    try:
+        position = float(position)
+    except (TypeError, ValueError):
+        position = float("nan")
+    if not 0.0 <= position <= 1.0:
+        return json.dumps({
+            "error": "position must be between 0.0 and 1.0",
+            "risk_tier": "SAFE_READ",
+        }, indent=2)
+
+    client = await _srv.get_client()
+    types_out: dict[str, dict] = {}
+    for type_id in dict.fromkeys(type_ids):  # dedupe, keep requested order
+        try:
+            profile = await read_fixture_profile(client, type_id)
+        except Exception as exc:  # noqa: BLE001 — one bad type must not sink the call
+            logger.warning("Profile read failed for fixture type %s: %s", type_id, exc)
+            types_out[str(type_id)] = {"status": "error", "error": str(exc)}
+            continue
+        resolutions: dict[str, dict] = {}
+        unsupported: list[str] = []
+        for query in queries:
+            resolved = profile.resolve_details(query, position=position)
+            if resolved is None:
+                unsupported.append(query)
+            else:
+                entry: dict = {
+                    "attribute": resolved.attribute,
+                    "at_percent": resolved.at_percent,
+                }
+                # Decision B (2026-12-11): permanent transparency — "set" for
+                # named-set matches, "function" whenever the matched function
+                # is known (band/fallback resolutions included, they carry no
+                # "set"); "alternatives" only when several candidates matched.
+                if resolved.set_name is not None:
+                    entry["set"] = resolved.set_name
+                if resolved.function_number is not None or resolved.function_name is not None:
+                    entry["function"] = (
+                        resolved.function_number
+                        if resolved.function_number is not None
+                        else resolved.function_name
+                    )
+                if resolved.ambiguous:
+                    entry["alternatives"] = resolved.alternatives
+                resolutions[query] = entry
+        types_out[str(type_id)] = {
+            "status": "ok",
+            "resolutions": resolutions,
+            "unsupported": unsupported,
+        }
+
+    return json.dumps({
+        "position": position,
+        "queries": queries,
+        "types": types_out,
+        "risk_tier": "SAFE_READ",
+    }, indent=2)
