@@ -88,7 +88,7 @@ def build_result(command: str, raw: str) -> ExecutionResult:
 
 
 async def send_verified(
-    client: "GMA2TelnetClient", command: str, **kwargs
+    client: GMA2TelnetClient, command: str, **kwargs
 ) -> ExecutionResult:
     """Send one command and return its verified, structured result.
 
@@ -140,7 +140,7 @@ class SequenceResult:
 
 
 async def run_verified_sequence(
-    client: "GMA2TelnetClient", commands: Sequence[str], **kwargs
+    client: GMA2TelnetClient, commands: Sequence[str], **kwargs
 ) -> SequenceResult:
     """Send commands in order, aborting at the first rejected one.
 
