@@ -294,6 +294,7 @@ from .helpers import MA2_SPECIAL_CHARS, quote_name
 
 # Object Keywords
 from .objects import (
+    at_preset,
     attribute,
     channel,
     cue,
@@ -331,6 +332,7 @@ __all__ = [
     "channel",
     "group",
     "layout",
+    "at_preset",
     "preset",
     "preset_type",
     "cue",

@@ -533,7 +533,7 @@ class TestLayer3LightControl:
         """3.4 — Apply color preset 1 to group 99."""
         result = await apply_preset("color", 1, group_id=99)
         data = validate_response_list(result, ["commands_sent", "raw_response"])
-        assert len(data["commands_sent"]) == 2  # select + call
+        assert len(data["commands_sent"]) == 2  # select + apply
 
     async def test_park_fixture(self, live_client):
         """3.5 — Park fixture 101."""

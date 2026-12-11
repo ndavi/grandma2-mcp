@@ -15,7 +15,6 @@ import src.server as _srv
 from src.auth import OAuthScope, require_scope
 from src.commands import (
     attribute_at,
-    call,
     channel_at,
     clear as build_clear,
     clear_active as build_clear_active,
@@ -874,16 +873,18 @@ async def apply_preset(
 
     # Build the preset type reference
     preset_type_str = preset_type.lower()
-    # Map common names to numbers for the call syntax
+    # Map common names to numbers for the at preset syntax
     type_map = {
         "dimmer": "1", "position": "2", "gobo": "3", "color": "4",
         "beam": "5", "focus": "6", "control": "7", "shapers": "8", "video": "9",
     }
     type_num = type_map.get(preset_type_str, preset_type_str)
 
-    call_cmd = call(f"preset {type_num}.{preset_id}")
-    raw_response = await client.send_command_with_response(call_cmd)
-    commands_sent.append(call_cmd)
+    # Explicit "at preset" form: the bare "preset x.y" fails silently over
+    # telnet on 3.9.60 (upstream #92).
+    apply_cmd = f"at preset {type_num}.{preset_id}"
+    raw_response = await client.send_command_with_response(apply_cmd)
+    commands_sent.append(apply_cmd)
 
     return json.dumps({
         "commands_sent": commands_sent,
