@@ -610,6 +610,8 @@ from src.mcp_tools.busking import (
     clear_effects_on_page as clear_effects_on_page,
     modulate_effect as modulate_effect,
     normalize_page_faders as normalize_page_faders,
+    stop_effects as stop_effects,
+    sync_effects_tool as sync_effects_tool,
 )
 from src.mcp_tools.categorization import (
     _taxonomy_cache as _taxonomy_cache,
@@ -660,6 +662,7 @@ from src.mcp_tools.console import (
     unpark_fixture as unpark_fixture,
 )
 from src.mcp_tools.console_extras import (
+    apply_effect as apply_effect,
     call_plugin_tool as call_plugin_tool,
     console_login as console_login,
     console_logout as console_logout,
@@ -681,7 +684,11 @@ from src.mcp_tools.console_extras import (
     rdm_patch as rdm_patch,
     reload_all_plugins as reload_all_plugins,
     run_lua_script as run_lua_script,
+    set_effect_envelope as set_effect_envelope,
+    set_effect_form as set_effect_form,
     set_effect_param as set_effect_param,
+    set_effect_seconds as set_effect_seconds,
+    set_effect_speed_group as set_effect_speed_group,
     store_agenda as store_agenda,
     store_world as store_world,
     unlock_console_ui as unlock_console_ui,

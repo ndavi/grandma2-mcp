@@ -6,6 +6,7 @@ This module organizes Function Keywords by functionality into multiple submodule
 - selection.py: Selection and clear-related functions
 - playback.py: Playback control-related functions
 - edit.py: Edit operations (Copy, Move, Delete, Remove)
+- effect.py: Effect programming functions (Effect, At Effect, SyncEffects)
 - assignment.py: Assignment-related functions
 - labeling.py: Label and appearance-related functions
 - values.py: Value setting functions (At keyword)
@@ -68,6 +69,27 @@ from .edit import (
     remove_preset_type,
     remove_selection,
     unblock,
+)
+
+# Effect Function Keywords (ported from chienchuanw/gma2-mcp@a906bce)
+from .effect import (
+    at_effect,
+    effect,
+    effect_attack,
+    effect_bpm,
+    effect_decay,
+    effect_delay,
+    effect_fade,
+    effect_form,
+    effect_high,
+    effect_hz,
+    effect_id,
+    effect_low,
+    effect_phase,
+    effect_sec,
+    effect_speed_group,
+    effect_width,
+    sync_effects,
 )
 
 # Helping Keywords (Plus +, Minus -, And, If)
@@ -386,6 +408,24 @@ __all__ = [
     "goto_timecode",
     # Edit
     "edit",
+    # Effect Function Keywords (ported from chienchuanw/gma2-mcp@a906bce)
+    "effect",
+    "at_effect",
+    "effect_attack",
+    "effect_bpm",
+    "effect_decay",
+    "effect_delay",
+    "effect_fade",
+    "effect_form",
+    "effect_high",
+    "effect_hz",
+    "effect_id",
+    "effect_low",
+    "effect_phase",
+    "effect_sec",
+    "effect_speed_group",
+    "effect_width",
+    "sync_effects",
     # Cut
     "cut",
     # Paste

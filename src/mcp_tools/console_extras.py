@@ -12,6 +12,8 @@ import src.server as _srv
 from src.auth import OAuthScope, require_scope
 from src.commands import (
     SPECIAL_MASTER_NAMES,
+    assign as build_assign,
+    at_effect as build_at_effect,
     build_login as build_console_login,
     build_logout as build_console_logout,
     call_plugin as build_call_plugin,
@@ -19,6 +21,12 @@ from src.commands import (
     chaser_skip as build_chaser_skip,
     chaser_speed as build_chaser_speed,
     chaser_xfade as build_chaser_xfade,
+    effect_attack as build_effect_attack,
+    effect_decay as build_effect_decay,
+    effect_delay as build_effect_delay,
+    effect_fade as build_effect_fade,
+    effect_form as build_effect_form,
+    effect_sec as build_effect_sec,
     label as build_label,
     # query_object_list
     list_objects as build_list_objects,
@@ -31,10 +39,12 @@ from src.commands import (
     rdm_unmatch as build_rdm_unmatch,
     reload_plugins as build_reload_plugins,
     run_lua as build_run_lua,
+    select_fixture,
     set_effect_parameter as build_set_effect_parameter,
     set_special_master as build_set_special_master,
     unlock_console as build_unlock_console,
 )
+from src.execution import run_verified_sequence
 from src.server import (
     _handle_errors,
     mcp,
@@ -510,6 +520,206 @@ async def set_effect_param(param: str, value: float) -> str:
         cmd = build_set_effect_parameter(param, value)
     except ValueError as exc:
         return json.dumps({"error": str(exc)}, indent=2)
+    client = await _srv.get_client()
+    raw = await client.send_command_with_response(cmd)
+    return json.dumps({"command_sent": cmd, "raw_response": raw}, indent=2)
+
+
+# ============================================================
+# Wave 3b — Effect application & dedicated effect tools
+# (ported from chienchuanw/gma2-mcp@a906bce; additive — set_effect_param
+# stays the generic parameter tool for bpm/hz/high/low/phase/width/attack/
+# decay; the tools below cover what it does not: applying effects, form,
+# speed in seconds, the full envelope incl. delay/fade, speed-master link)
+# ============================================================
+
+
+@mcp.tool()
+@require_scope(OAuthScope.PROGRAMMER_WRITE)
+@_handle_errors
+async def apply_effect(
+    effect_id: int,
+    fixture_id: int | None = None,
+    fixture_end: int | None = None,
+    group_id: int | None = None,
+) -> str:
+    """
+    Apply an effect from the effect pool to the current (or given) selection.
+
+    Sends the explicit ``at effect N`` form — the bare ``effect N`` form has
+    no apply default and fails silently over telnet on 3.9.60 (upstream #92).
+    Optionally selects a fixture range or group first, like apply_preset.
+
+    The selection and the apply run as a verified sequence: if the selection
+    command is rejected, the apply is NOT sent against whatever selection is
+    left behind, and the failure surfaces.
+
+    Args:
+        effect_id: Effect number in the effect pool
+        fixture_id: Optional fixture to select first (single or range start)
+        fixture_end: Optional end fixture for range selection
+        group_id: Optional group to select first (alternative to fixture_id)
+
+    Returns:
+        str: JSON with commands_sent and raw_response. On a rejected
+        command, error_code/error_text are added; ``ok`` is set by the
+        reply-annotation layer, never here.
+
+    Examples:
+        - Apply effect 5 to current selection: effect_id=5
+        - Apply effect 5 to group 2: effect_id=5, group_id=2
+        - Apply effect 5 to fixtures 1-10: effect_id=5, fixture_id=1, fixture_end=10
+    """
+    client = await _srv.get_client()
+
+    # Optionally select fixtures or group first
+    commands: list[str] = []
+    if group_id is not None:
+        commands.append(f"group {group_id}")
+    elif fixture_id is not None:
+        commands.append(select_fixture(fixture_id, fixture_end))
+
+    commands.append(build_at_effect(effect_id))
+
+    # Verified sequence: a rejected selection must not let the apply run
+    # against whatever selection is left behind (same contract as apply_preset).
+    seq = await run_verified_sequence(client, commands)
+
+    data: dict = {
+        "commands_sent": seq.commands_sent,
+        "raw_response": seq.last.result.raw if seq.last is not None else "",
+    }
+    failed = seq.failed
+    if failed is not None:
+        # Additive fields only — "ok" stays owned by annotate_tool_result.
+        data["error_code"] = failed.result.error_code
+        data["error_text"] = failed.result.error_text
+    return json.dumps(data, indent=2)
+
+
+@mcp.tool()
+@require_scope(OAuthScope.PROGRAMMER_WRITE)
+@_handle_errors
+async def set_effect_form(form: int | str) -> str:
+    """
+    Set the effect waveform (form) for the current selection.
+
+    Dedicated companion to set_effect_param, which does not cover form.
+
+    Args:
+        form: Waveform — form ID (int, e.g. 2) or form name (str, e.g. "sin")
+
+    Returns:
+        str: JSON with command_sent and raw_response.
+    """
+    cmd = build_effect_form(form)
+    client = await _srv.get_client()
+    raw = await client.send_command_with_response(cmd)
+    return json.dumps({"command_sent": cmd, "raw_response": raw}, indent=2)
+
+
+@mcp.tool()
+@require_scope(OAuthScope.PROGRAMMER_WRITE)
+@_handle_errors
+async def set_effect_seconds(seconds: float) -> str:
+    """
+    Set the effect speed in seconds for the current selection.
+
+    Alternative to BPM/Hz (set_effect_param): the cycle takes *seconds*.
+
+    Args:
+        seconds: Speed in seconds (e.g. 2 for a 2-second cycle)
+
+    Returns:
+        str: JSON with command_sent and raw_response.
+    """
+    cmd = build_effect_sec(seconds)
+    client = await _srv.get_client()
+    raw = await client.send_command_with_response(cmd)
+    return json.dumps({"command_sent": cmd, "raw_response": raw}, indent=2)
+
+
+@mcp.tool()
+@require_scope(OAuthScope.PROGRAMMER_WRITE)
+@_handle_errors
+async def set_effect_envelope(
+    attack: float | None = None,
+    decay: float | None = None,
+    delay: float | None = None,
+    fade: float | None = None,
+) -> str:
+    """
+    Set effect envelope parameters (attack, decay, delay, fade) on the selection.
+
+    Provide any subset (at least one required). set_effect_param covers
+    attack/decay only; delay and fade are covered here exclusively.
+
+    The commands run as a verified sequence: aborts at the first rejected
+    parameter, so a failure mid-envelope surfaces instead of being hidden.
+
+    Args:
+        attack: Attack value (percentage)
+        decay: Decay value (percentage)
+        delay: Delay value
+        fade: Fade value (percentage)
+
+    Returns:
+        str: JSON with commands_sent, raw_response and envelope. On a
+        rejected command, error_code/error_text are added; ``ok`` is set by
+        the reply-annotation layer, never here.
+    """
+    params = [
+        (attack, build_effect_attack, "attack"),
+        (decay, build_effect_decay, "decay"),
+        (delay, build_effect_delay, "delay"),
+        (fade, build_effect_fade, "fade"),
+    ]
+    batch = [fn(val) for val, fn, _ in params if val is not None]
+    parts = [f"{name}={val}" for val, _, name in params if val is not None]
+    if not batch:
+        return json.dumps({
+            "blocked": True,
+            "error": "Provide at least one envelope parameter (attack, decay, delay, fade).",
+        }, indent=2)
+
+    client = await _srv.get_client()
+    seq = await run_verified_sequence(client, batch)
+
+    data: dict = {
+        "commands_sent": seq.commands_sent,
+        "raw_response": seq.last.result.raw if seq.last is not None else "",
+        "envelope": parts,
+    }
+    failed = seq.failed
+    if failed is not None:
+        # Additive fields only — "ok" stays owned by annotate_tool_result.
+        data["error_code"] = failed.result.error_code
+        data["error_text"] = failed.result.error_text
+    return json.dumps(data, indent=2)
+
+
+@mcp.tool()
+@require_scope(OAuthScope.PROGRAMMER_WRITE)
+@_handle_errors
+async def set_effect_speed_group(group_id: int) -> str:
+    """
+    Link the programmer's live effect to a speed master for synchronized control.
+
+    Sends ``assign specialmaster 3.<group_id>`` (Special Master group 3 =
+    speed masters). The effect must still be live in the programmer when
+    this is called.
+
+    The bare ``effectspeedgroup <n>`` form is NOT used: EffectSpeedGroup only
+    switches the encoder layer and takes no argument (Error #27, upstream #92);
+    the layer switch is available via the effect_speed_group builder.
+
+    Args:
+        group_id: Speed master number within Special Master group 3
+
+    Returns:
+        str: JSON with command_sent and raw_response.
+    """
+    cmd = build_assign("specialmaster", f"3.{group_id}")
     client = await _srv.get_client()
     raw = await client.send_command_with_response(cmd)
     return json.dumps({"command_sent": cmd, "raw_response": raw}, indent=2)

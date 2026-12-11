@@ -12,7 +12,7 @@ last_updated: 2026-10-11T20:40:46Z
 
 ## Project Identity
 
-MCP server exposing **237 tools**, **14 resources**, **10 prompts**, and **46 skills** so AI assistants can control a grandMA2 lighting console via Telnet. Includes an **agent harness** (`src/agent/`) for autonomous multi-step execution with planning, policy enforcement, verification, and audit traces.
+MCP server exposing **244 tools**, **14 resources**, **10 prompts**, and **46 skills** so AI assistants can control a grandMA2 lighting console via Telnet. Includes an **agent harness** (`src/agent/`) for autonomous multi-step execution with planning, policy enforcement, verification, and audit traces.
 
 Central rule: **planner decides → skills carry instructions → subagents execute in isolation → tools take narrow actions → memory stores distilled checkpoints**.
 

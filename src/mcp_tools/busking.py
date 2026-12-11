@@ -17,6 +17,7 @@ from src.commands import (
     release_effects_on_page as build_release_effects_on_page,
     set_effect_rate as build_set_effect_rate,
     set_effect_speed as build_set_effect_speed,
+    sync_effects as build_sync_effects,
     zero_page_faders as build_zero_page_faders,
 )
 from src.server import (
@@ -96,6 +97,53 @@ async def modulate_effect(
     client = await _srv.get_client()
     response = await client.send_command(cmd)
     return json.dumps({"command": cmd, "mode": mode, "value": value, "response": response}, indent=2)
+
+
+# ============================================================
+# Effect live control (ported from chienchuanw/gma2-mcp@a906bce)
+# ============================================================
+
+
+@mcp.tool()
+@require_scope(OAuthScope.EXECUTOR_CTRL)
+@_handle_errors
+async def sync_effects_tool() -> str:
+    """
+    Synchronize all running effects (SAFE_WRITE).
+
+    Resets effect timing so all running effects align their phase.
+
+    Named ``sync_effects_tool`` because the command builder ``sync_effects``
+    already occupies that name in the command namespace.
+
+    Returns:
+        JSON with command_sent and raw_response. ``ok`` is set by the
+        reply-annotation layer, never here.
+    """
+    cmd = build_sync_effects()
+    client = await _srv.get_client()
+    raw = await client.send_command_with_response(cmd)
+    return json.dumps({"command_sent": cmd, "raw_response": raw}, indent=2)
+
+
+@mcp.tool()
+@require_scope(OAuthScope.EXECUTOR_CTRL)
+@_handle_errors
+async def stop_effects() -> str:
+    """
+    Stop all running effects for the current selection (SAFE_WRITE).
+
+    Sends the literal ``Off Effect`` command, removing effect values from
+    the programmer — the form verified upstream on 3.9.60.
+
+    Returns:
+        JSON with command_sent and raw_response. ``ok`` is set by the
+        reply-annotation layer, never here.
+    """
+    cmd = "off effect"  # literal — verified form (upstream #92)
+    client = await _srv.get_client()
+    raw = await client.send_command_with_response(cmd)
+    return json.dumps({"command_sent": cmd, "raw_response": raw}, indent=2)
 
 
 @mcp.tool()

@@ -110,6 +110,7 @@ _OPERATION_MIN_RIGHT: dict[str, MA2Right] = {
     # presets (2)
     "set_intensity":              MA2Right.PRESETS,
     "apply_preset":               MA2Right.PRESETS,
+    "apply_effect":               MA2Right.PRESETS,
     "clear_programmer":           MA2Right.PRESETS,
     "set_attribute":              MA2Right.PRESETS,
     "park_fixture":               MA2Right.PRESETS,
@@ -209,6 +210,13 @@ _OPERATION_MIN_RIGHT: dict[str, MA2Right] = {
     "normalize_page_faders":        MA2Right.PLAYBACK,
     "clear_effects_on_page":        MA2Right.PLAYBACK,
     "set_effect_param":             MA2Right.PLAYBACK,
+    # ── Effect suite (Phase 2, ported from chienchuanw/gma2-mcp@a906bce) ──
+    "set_effect_form":              MA2Right.PLAYBACK,
+    "set_effect_seconds":           MA2Right.PLAYBACK,
+    "set_effect_envelope":          MA2Right.PLAYBACK,
+    "set_effect_speed_group":       MA2Right.PLAYBACK,
+    "sync_effects_tool":            MA2Right.PLAYBACK,
+    "stop_effects":                 MA2Right.PLAYBACK,
     "hydrate_sequences":            MA2Right.PLAYBACK,
     # presets (2) — executor config, UI lock
     "set_executor_priority":        MA2Right.PRESETS,

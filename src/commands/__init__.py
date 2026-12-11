@@ -81,6 +81,7 @@ from .functions import (
     assign_to_layout,
     # At Function Keyword
     at,
+    at_effect,
     at_full,
     at_relative,
     at_zero,
@@ -139,6 +140,22 @@ from .functions import (
     double_speed,
     # Edit Function Keyword
     edit,
+    # Effect Function Keywords (ported from chienchuanw/gma2-mcp@a906bce)
+    effect,
+    effect_attack,
+    effect_bpm,
+    effect_decay,
+    effect_delay,
+    effect_fade,
+    effect_form,
+    effect_high,
+    effect_hz,
+    effect_id,
+    effect_low,
+    effect_phase,
+    effect_sec,
+    effect_speed_group,
+    effect_width,
     empty,
     executor_at,
     # Import/Export Function Keywords
@@ -278,6 +295,7 @@ from .functions import (
     store_matricks,
     store_preset,
     swop_executor,
+    sync_effects,
     temp_fader,
     toggle_executor,
     top_executor,
@@ -368,6 +386,7 @@ __all__ = [
     "appearance",
     # At Function Keyword
     "at",
+    "at_effect",
     "at_full",
     "at_zero",
     "attribute_at",
@@ -378,6 +397,23 @@ __all__ = [
     "preset_type_at",
     # Edit Function Keyword
     "edit",
+    # Effect Function Keywords (ported from chienchuanw/gma2-mcp@a906bce)
+    "effect",
+    "effect_attack",
+    "effect_bpm",
+    "effect_decay",
+    "effect_delay",
+    "effect_fade",
+    "effect_form",
+    "effect_high",
+    "effect_hz",
+    "effect_id",
+    "effect_low",
+    "effect_phase",
+    "effect_sec",
+    "effect_speed_group",
+    "effect_width",
+    "sync_effects",
     # Cut Function Keyword
     "cut",
     # Paste Function Keyword
