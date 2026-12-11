@@ -40,6 +40,7 @@ from src.commands import (
     store_preset as build_store_preset,
     unpark as build_unpark,
 )
+from src.execution import run_verified_sequence
 from src.mcp_features import (
     report_progress,
 )
@@ -851,25 +852,23 @@ async def apply_preset(
         group_id: Optional group to select first (alternative to fixture_id)
 
     Returns:
-        str: JSON with commands_sent and raw_response.
+        str: JSON with commands_sent and raw_response. On a rejected
+        command, error_code/error_text are added; ``ok`` is set by the
+        reply-annotation layer, never here.
 
     Examples:
         - Apply color preset 3 to current selection: preset_type="color", preset_id=3
         - Apply position preset 1 to group 2: preset_type="position", preset_id=1, group_id=2
         - Apply gobo preset 5 to fixtures 1-10: preset_type="gobo", preset_id=5, fixture_id=1, fixture_end=10
     """
-    commands_sent = []
     client = await _srv.get_client()
 
     # Optionally select fixtures or group first
+    commands: list[str] = []
     if group_id is not None:
-        sel_cmd = f"group {group_id}"
-        await client.send_command_with_response(sel_cmd)
-        commands_sent.append(sel_cmd)
+        commands.append(f"group {group_id}")
     elif fixture_id is not None:
-        sel_cmd = select_fixture(fixture_id, fixture_end)
-        await client.send_command_with_response(sel_cmd)
-        commands_sent.append(sel_cmd)
+        commands.append(select_fixture(fixture_id, fixture_end))
 
     # Build the preset type reference
     preset_type_str = preset_type.lower()
@@ -882,14 +881,23 @@ async def apply_preset(
 
     # Explicit "at preset" form: the bare "preset x.y" fails silently over
     # telnet on 3.9.60 (upstream #92).
-    apply_cmd = f"at preset {type_num}.{preset_id}"
-    raw_response = await client.send_command_with_response(apply_cmd)
-    commands_sent.append(apply_cmd)
+    commands.append(f"at preset {type_num}.{preset_id}")
 
-    return json.dumps({
-        "commands_sent": commands_sent,
-        "raw_response": raw_response,
-    }, indent=2)
+    # Verified sequence: if the selection command is rejected, the apply must
+    # not run against whatever selection is left behind — the sequence aborts
+    # at the first failure and the rejection surfaces to the caller.
+    seq = await run_verified_sequence(client, commands)
+
+    data: dict = {
+        "commands_sent": seq.commands_sent,
+        "raw_response": seq.last.result.raw if seq.last is not None else "",
+    }
+    failed = seq.failed
+    if failed is not None:
+        # Additive fields only — "ok" stays owned by annotate_tool_result.
+        data["error_code"] = failed.result.error_code
+        data["error_text"] = failed.result.error_text
+    return json.dumps(data, indent=2)
 
 
 @mcp.tool()
