@@ -59,7 +59,7 @@ async def search_codebase(
 
     from rag.retrieve.query import rag_query
 
-    db = Path(__file__).parent.parent / "rag" / "store" / "rag.db"
+    db = Path(__file__).parent.parent.parent / "rag" / "store" / "rag.db"
     if not db.exists():
         return json.dumps({
             "error": "RAG index not found. Build it first: uv run python scripts/rag_ingest.py",

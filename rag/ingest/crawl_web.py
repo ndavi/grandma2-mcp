@@ -179,8 +179,8 @@ def _normalize_url(url: str) -> str:
         query = urlencode(filtered, doseq=True)
     else:
         query = ""
-    # Remove fragment, normalize path trailing slash
-    path = parsed.path.rstrip("/") if parsed.path != "/" else "/"
+    # Remove fragment; keep the trailing slash so urljoin resolves relative links against a directory
+    path = parsed.path
     return urlunparse((scheme, netloc, path, parsed.params, query, ""))
 
 
