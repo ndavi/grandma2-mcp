@@ -7,6 +7,8 @@ that live in other tool modules are looked up as ``_srv.<name>`` at call time.
 # ruff: noqa: E501
 
 import json
+import os
+import re
 
 import src.server as _srv
 from src.auth import OAuthScope, require_scope
@@ -25,12 +27,15 @@ from src.commands import (
     def_go_pause as build_def_go_pause,
     # edit_object
     edit as build_edit,
+    # relocate_object
+    export_object as build_export_object,
     # playback_action
     go as build_go,
     go_back as build_go_back,
     go_fast_back as build_go_fast_back,
     go_fast_forward as build_go_fast_forward,
     goto as build_goto,
+    import_object as build_import_object,
     label as build_label,
     # label_or_appearance
     label_preset as build_label_preset,
@@ -43,6 +48,7 @@ from src.commands import (
     list_preset as build_list_preset,
     list_user_var as build_list_user_var,
     list_var as build_list_var,
+    move as build_move,
     paste as build_paste,
     # remove_content
     remove as build_remove,
@@ -55,6 +61,21 @@ from src.commands import (
     set_var as build_set_var,
     # store_object
     store as build_store_generic,
+)
+from src.mcp_tools.file_bridge import (
+    read_console_file,
+    remove_console_file,
+    write_console_file,
+)
+from src.mcp_tools.import_export import _GMA2_DATA_ROOT
+from src.mcp_tools.macro_xml import (
+    _TYPE_KEYWORDS,
+    find_refs_in_macros,
+    parse_macro_export,
+    patch_macro_line,
+    replace_id_token,
+    type_folder,
+    type_keyword,
 )
 from src.server import (
     _get_sequence_for_executor,
@@ -934,3 +955,312 @@ async def store_object(
         "raw_response": raw_response,
         "blocked": False,
     }, indent=2)
+
+
+# Markers that MA2 Info feedback uses for an empty/unknown pool slot
+# (same set as check_pool_slot_availability in operations.py).
+_SLOT_MISSING_MARKERS = ("NOT FOUND", "EMPTY", "NO OBJECT", "DOES NOT EXIST")
+
+
+def _slot_missing(raw: str) -> bool:
+    """True when an Info response indicates the slot holds nothing."""
+    upper = raw.upper()
+    return any(marker in upper for marker in _SLOT_MISSING_MARKERS)
+
+
+@mcp.tool()
+@require_scope(OAuthScope.PROGRAMMER_WRITE)
+@_handle_errors
+async def relocate_object(
+    object_type: str,
+    source_id: int,
+    target_id: int,
+    fix_macro_refs: bool = True,
+    detail: str = "line",
+    confirm_destructive: bool = False,
+) -> str:
+    """
+    Move a pool object to a page-correct ID and fix macro text refs in one call.
+
+    MA2 auto-updates cue references when an object moves, but TEXT references
+    inside macros do NOT. This tool replaces the manual round-trips (move,
+    export all macros, grep, hand-build XML, re-import, verify) with:
+    pre-checks -> move -> macro scan -> targeted fix -> verify -> report.
+
+    Match kinds (see find_object_refs): "keyword" = the type keyword followed
+    by the id (e.g. "Effect 14") — auto-fixed. "assignment" = an assignment
+    of the id (e.g. "SetVar $fx_id = 14") — REPORTED but NOT auto-fixed (it
+    may be an unrelated variable), unless the line also contains the type
+    keyword. Remaining assignment matches are listed in the report.
+
+    SAFETY: DESTRUCTIVE. Requires confirm_destructive=True. Moving onto an
+    occupied slot SWAPS objects in MA2, so the target must be free — the tool
+    refuses otherwise.
+
+    Args:
+        object_type: Object type ("effect", "sequence", "macro", ...).
+        source_id: Current pool ID of the object to move.
+        target_id: Free pool ID to move it to.
+        fix_macro_refs: True = fix macro text refs; False = audit only
+            (report what WOULD be fixed, send no re-import commands).
+        detail: "line" = matched lines only; "macro" = also include all
+            lines of each affected macro.
+        confirm_destructive: Must be True to execute (safety gate).
+
+    Returns:
+        str: JSON with moved, macro_refs_found (incl. line_text), macros_fixed,
+        remaining_assignment_matches, verification, commands_sent, risk_tier.
+
+    Examples:
+        - Move effect 14 to 2513 and fix macro refs: object_type="effect",
+          source_id=14, target_id=2513
+        - Audit only: object_type="effect", source_id=14, target_id=2513,
+          fix_macro_refs=False
+        - Full macro context: object_type="effect", source_id=14,
+          target_id=2513, detail="macro"
+    """
+    if not confirm_destructive:
+        return json.dumps({
+            "command_sent": None,
+            "blocked": True,
+            "error": "Relocate is a DESTRUCTIVE operation. Set confirm_destructive=True to proceed.",
+            "risk_tier": "DESTRUCTIVE",
+        }, indent=2)
+
+    otype = (object_type or "").strip().lower()
+    if otype not in _TYPE_KEYWORDS:
+        return json.dumps({
+            "error": f"Unknown object_type '{object_type}'. Valid: {sorted(_TYPE_KEYWORDS.keys())}",
+            "blocked": True,
+        }, indent=2)
+
+    if detail not in ("line", "macro"):
+        return json.dumps({
+            "error": f"Invalid detail '{detail}'. Use 'line' or 'macro'.",
+            "blocked": True,
+        }, indent=2)
+
+    keyword = type_keyword(otype)
+    commands_sent: list[str] = []
+    macro_dir = os.path.join(_GMA2_DATA_ROOT, type_folder("macro"))
+    scan_path = os.path.join(macro_dir, "mcp_relocate_scan.xml")
+    fix_path = os.path.join(macro_dir, "mcp_relocate_fix.xml")
+    verify_path = os.path.join(macro_dir, "mcp_relocate_verify.xml")
+
+    async def _cleanup() -> None:
+        for path in (scan_path, fix_path, verify_path):
+            await remove_console_file(path)
+
+    async def _fail(error: str, *, moved: bool = False, **extra) -> str:
+        await _cleanup()
+        return json.dumps({
+            "error": error,
+            "blocked": True,
+            "moved": moved,
+            "commands_sent": commands_sent,
+            "risk_tier": "DESTRUCTIVE",
+            **extra,
+        }, indent=2)
+
+    client = await _srv.get_client()
+
+    # --- Pre-checks: source exists, target free ---------------------------
+    src_cmd = f"Info {keyword} {source_id}"
+    src_raw = await client.send_command_with_response(src_cmd)
+    commands_sent.append(src_cmd)
+    if _slot_missing(src_raw):
+        return await _fail(
+            f"{keyword} {source_id} does not exist — nothing to move.",
+            console_response=src_raw,
+        )
+
+    tgt_cmd = f"Info {keyword} {target_id}"
+    tgt_raw = await client.send_command_with_response(tgt_cmd)
+    commands_sent.append(tgt_cmd)
+    if not _slot_missing(tgt_raw):
+        return await _fail(
+            f"{keyword} {target_id} is already occupied — moving there would "
+            "SWAP the two objects. Free the target slot first.",
+            console_response=tgt_raw,
+        )
+
+    # --- Move --------------------------------------------------------------
+    cmd = build_move(otype, source_id, target_id)
+    move_raw = await client.send_command_with_response(cmd)
+    commands_sent.append(cmd)
+    moved = "error" not in move_raw.lower()
+    if not moved:
+        return await _fail(f"Move command failed: {move_raw}", console_response=move_raw)
+
+    # --- Macro ref audit (+ fix) -------------------------------------------
+    macro_refs_found: list[dict] = []
+    macros_fixed: list[dict] = []
+    remaining_assignment: list[dict] = []
+    matched_macros: list[dict] = []
+    verification: dict = {}
+
+    raw = await client.send_command_with_response("list macro")
+    commands_sent.append("list macro")
+    macro_ids = [int(m.group(1)) for m in re.finditer(r"^\s*Macro\s+(\d+)\b", raw, re.MULTILINE)]
+    if not macro_ids:
+        return await _fail(
+            "Could not parse any macro IDs from 'list macro' output.",
+            moved=True,
+            console_response=raw,
+        )
+    max_id = max(macro_ids)
+
+    # Export all macros (MA2 routes Macro -> macros/), then read the file back
+    cmd = build_export_object(
+        "Macro", f"1 thru {max_id}", "mcp_relocate_scan",
+        overwrite=True, noconfirm=True,
+    )
+    export_raw = await client.send_command_with_response(cmd)
+    commands_sent.append(cmd)
+    try:
+        xml_text = await read_console_file(scan_path)
+    except (FileNotFoundError, RuntimeError) as exc:
+        return await _fail(
+            f"Export file not readable at {scan_path}: {exc} — MA2 may have "
+            "failed silently, or the VM file bridge is not configured.",
+            moved=True,
+            console_response=export_raw,
+        )
+
+    macros = parse_macro_export(xml_text)
+    matches = find_refs_in_macros(macros, otype, source_id)
+    macro_refs_found = matches
+
+    if detail == "macro":
+        by_id = {mac["id"]: mac for mac in macros}
+        seen_ids: set[int] = set()
+        for match in matches:
+            mid = match["macro_id"]
+            if mid in seen_ids or mid not in by_id:
+                continue
+            seen_ids.add(mid)
+            matched_macros.append({
+                "macro_id": mid,
+                "macro_name": by_id[mid]["name"],
+                "lines": by_id[mid]["lines"],
+            })
+
+    def _fixable(match: dict) -> bool:
+        # "keyword" matches are always safe to rewrite; "assignment" matches
+        # only when the line also contains the type keyword.
+        return match["match_kind"] == "keyword" or keyword in match["line_text"]
+
+    if fix_macro_refs:
+        by_macro: dict[int, list[dict]] = {}
+        for match in matches:
+            if _fixable(match):
+                by_macro.setdefault(match["macro_id"], []).append(match)
+
+        for mid in sorted(by_macro):
+            macro_matches = by_macro[mid]
+            cmd = build_export_object(
+                "Macro", mid, "mcp_relocate_fix",
+                overwrite=True, noconfirm=True,
+            )
+            export_raw = await client.send_command_with_response(cmd)
+            commands_sent.append(cmd)
+            try:
+                fix_xml = await read_console_file(fix_path)
+            except (FileNotFoundError, RuntimeError) as exc:
+                return await _fail(
+                    f"Export file not readable at {fix_path}: {exc}.",
+                    moved=True,
+                    console_response=export_raw,
+                )
+
+            lines_fixed = 0
+            for match in macro_matches:
+                # Re-derive the line text from the (already patched) XML so
+                # multiple matches in one macro don't clobber each other.
+                current = {mac["id"]: mac for mac in parse_macro_export(fix_xml)}
+                line_text = current[mid]["lines"][match["line_num"] - 1]
+                new_text = replace_id_token(line_text, source_id, target_id)
+                fix_xml = patch_macro_line(fix_xml, mid, match["line_num"], new_text)
+                lines_fixed += 1
+
+            await write_console_file(fix_path, fix_xml)
+
+            cmd = build_import_object("mcp_relocate_fix", "Macro", mid, noconfirm=True)
+            import_raw = await client.send_command_with_response(cmd)
+            commands_sent.append(cmd)
+            if "error" in import_raw.lower():
+                return await _fail(
+                    f"Re-import of Macro {mid} failed: {import_raw}",
+                    moved=True,
+                    console_response=import_raw,
+                )
+            macros_fixed.append({
+                "macro_id": mid,
+                "name": macro_matches[0]["macro_name"],
+                "lines_fixed": lines_fixed,
+            })
+
+        # --- Verify: re-scan for remaining refs ----------------------------
+        cmd = build_export_object(
+            "Macro", f"1 thru {max_id}", "mcp_relocate_verify",
+            overwrite=True, noconfirm=True,
+        )
+        export_raw = await client.send_command_with_response(cmd)
+        commands_sent.append(cmd)
+        try:
+            verify_xml = await read_console_file(verify_path)
+        except (FileNotFoundError, RuntimeError) as exc:
+            return await _fail(
+                f"Export file not readable at {verify_path}: {exc}.",
+                moved=True,
+                console_response=export_raw,
+            )
+
+        verify_matches = find_refs_in_macros(parse_macro_export(verify_xml), otype, source_id)
+        verification["keyword_matches_after"] = sum(
+            1 for m in verify_matches if m["match_kind"] == "keyword"
+        )
+        remaining_assignment = [
+            m for m in verify_matches if m["match_kind"] == "assignment"
+        ]
+    else:
+        # Audit only: assignment matches stay as they are, nothing is fixed.
+        remaining_assignment = [
+            m for m in matches if m["match_kind"] == "assignment"
+        ]
+
+    # --- Verify: pool state -------------------------------------------------
+    tgt_cmd = f"Info {keyword} {target_id}"
+    tgt_raw = await client.send_command_with_response(tgt_cmd)
+    commands_sent.append(tgt_cmd)
+    verification["target_exists"] = not _slot_missing(tgt_raw)
+
+    src_cmd = f"Info {keyword} {source_id}"
+    src_raw = await client.send_command_with_response(src_cmd)
+    commands_sent.append(src_cmd)
+    verification["source_empty"] = _slot_missing(src_raw)
+
+    await _cleanup()
+
+    result = {
+        "object_type": otype,
+        "source_id": source_id,
+        "target_id": target_id,
+        "moved": moved,
+        "fix_macro_refs": fix_macro_refs,
+        "detail": detail,
+        "macro_refs_found": macro_refs_found,
+        "macros_fixed": macros_fixed,
+        "remaining_assignment_matches": remaining_assignment,
+        "verification": verification,
+        "commands_sent": commands_sent,
+        "note": (
+            "Assignment matches (e.g. 'SetVar $fx_id = 14') are reported but "
+            "NOT auto-fixed unless the line also contains the type keyword — "
+            "review them manually."
+        ),
+        "risk_tier": "DESTRUCTIVE",
+    }
+    if detail == "macro":
+        result["matched_macros"] = matched_macros
+    return json.dumps(result, indent=2)

@@ -229,6 +229,8 @@ _OPERATION_MIN_RIGHT: dict[str, MA2Right] = {
     "update_object":                MA2Right.PROGRAM,
     "remap_fixture_ids":            MA2Right.PROGRAM,
     "programming_action":           MA2Right.PROGRAM,
+    "set_macro_line":               MA2Right.PROGRAM,
+    "relocate_object":              MA2Right.PROGRAM,
     # setup (4) — patch, RDM, plugins, scripting
     "assign_effect_to_executor":    MA2Right.SETUP,
     "rdm_discover":                 MA2Right.SETUP,
@@ -263,6 +265,7 @@ _OPERATION_MIN_RIGHT: dict[str, MA2Right] = {
     "send_osc":                     MA2Right.PLAYBACK,
     # ── Analysis & intelligence tools ───────────────────────────────────
     "find_preset_usages":           MA2Right.NONE,
+    "find_object_refs":             MA2Right.NONE,
     "diff_cues":                    MA2Right.NONE,
     "get_page_map":                 MA2Right.NONE,
     "lint_macro":                   MA2Right.NONE,

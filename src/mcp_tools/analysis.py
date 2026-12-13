@@ -8,6 +8,7 @@ that live in other tool modules are looked up as ``_srv.<name>`` at call time.
 
 import asyncio
 import json
+import os
 import re
 import time
 from typing import Any
@@ -16,6 +17,15 @@ import src.server as _srv
 from src.auth import OAuthScope, require_scope
 from src.commands import (
     clear_all as build_clear_all,
+    export_object as build_export_object,
+)
+from src.mcp_tools.file_bridge import read_console_file, remove_console_file
+from src.mcp_tools.import_export import _GMA2_DATA_ROOT
+from src.mcp_tools.macro_xml import (
+    _TYPE_KEYWORDS,
+    find_refs_in_macros,
+    parse_macro_export,
+    type_folder,
 )
 from src.server import (
     _handle_errors,
@@ -1592,3 +1602,122 @@ async def generate_song_macro_pack(
         ],
         "risk_tier": "SAFE_READ",
     }, indent=2)
+
+
+@mcp.tool()
+@require_scope(OAuthScope.STATE_READ)
+@_handle_errors
+async def find_object_refs(
+    object_type: str,
+    object_id: int,
+    detail: str = "line",
+    macro_filter: list[int] | None = None,
+) -> str:
+    """
+    Find macro-text references to an object across every macro (SAFE_READ).
+
+    Cue/sequence references auto-update when an object moves, but TEXT
+    references inside macros do NOT. This exports all macros server-side and
+    scans their line text for the object — replaces manual export + grep.
+
+    Two match kinds are reported: "keyword" (e.g. "Effect 14") and
+    "assignment" (e.g. "SetVar $fx_id = 14" — noisier, review manually).
+
+    Args:
+        object_type: Object type ("effect", "macro", "sequence", "preset", ...).
+        object_id: Pool ID to look for (e.g. 14 for "Effect 14").
+        detail: "line" = matched lines only; "macro" = also include ALL
+            lines of each matched macro (deduplicated).
+        macro_filter: Optional list of macro pool IDs to restrict the scan.
+
+    Returns:
+        str: JSON with matches[], scanned_macros, total_matches, note.
+    """
+    object_type = (object_type or "").strip().lower()
+    if object_type not in _TYPE_KEYWORDS:
+        return json.dumps({
+            "error": f"Unknown object_type '{object_type}'. Valid: {sorted(_TYPE_KEYWORDS.keys())}",
+            "blocked": True,
+            "risk_tier": "SAFE_READ",
+        }, indent=2)
+
+    if detail not in ("line", "macro"):
+        return json.dumps({
+            "error": f"Invalid detail '{detail}'. Use 'line' or 'macro'.",
+            "blocked": True,
+            "risk_tier": "SAFE_READ",
+        }, indent=2)
+
+    client = await _srv.get_client()
+
+    # Max macro pool ID from 'list macro' (lines look like "Macro   68 68  NAME")
+    raw = await client.send_command_with_response("list macro")
+    macro_ids: list[int] = []
+    for m in re.finditer(r"^\s*Macro\s+(\d+)\b", raw, re.MULTILINE):
+        macro_ids.append(int(m.group(1)))
+    if not macro_ids:
+        return json.dumps({
+            "error": "Could not parse any macro IDs from 'list macro' output.",
+            "console_response": raw,
+            "blocked": True,
+            "risk_tier": "SAFE_READ",
+        }, indent=2)
+    max_id = max(macro_ids)
+
+    # Export all macros (MA2 routes Macro -> macros/), then read the file back
+    cmd = build_export_object(
+        "Macro", f"1 thru {max_id}", "mcp_refs_scan",
+        overwrite=True, noconfirm=True,
+    )
+    export_raw = await client.send_command_with_response(cmd)
+    path = os.path.join(_GMA2_DATA_ROOT, type_folder("macro"), "mcp_refs_scan.xml")
+    try:
+        xml_text = await read_console_file(path)
+    except (FileNotFoundError, RuntimeError) as exc:
+        return json.dumps({
+            "error": (
+                f"Export file not readable at {path}: {exc} — MA2 may have "
+                "failed silently, or the VM file bridge is not configured "
+                "(GMA2_VM_NAME)."
+            ),
+            "console_response": export_raw,
+            "blocked": True,
+            "risk_tier": "SAFE_READ",
+        }, indent=2)
+
+    macros = parse_macro_export(xml_text)
+    if macro_filter is not None:
+        allowed = set(macro_filter)
+        macros = [mac for mac in macros if mac["id"] in allowed]
+    matches = find_refs_in_macros(macros, object_type, object_id)
+
+    matched_macros: list[dict] = []
+    if detail == "macro":
+        by_id = {mac["id"]: mac for mac in macros}
+        seen_ids: set[int] = set()
+        for match in matches:
+            mid = match["macro_id"]
+            if mid in seen_ids or mid not in by_id:
+                continue
+            seen_ids.add(mid)
+            matched_macros.append({
+                "macro_id": mid,
+                "macro_name": by_id[mid]["name"],
+                "lines": by_id[mid]["lines"],
+            })
+
+    await remove_console_file(path)
+
+    result: dict[str, Any] = {
+        "object_type": object_type,
+        "object_id": object_id,
+        "scanned_macros": len(macros),
+        "total_matches": len(matches),
+        "matches": matches,
+        "detail": detail,
+        "note": "Cue/sequence references are NOT covered here — use the console Search keyword for those (Search Effect 14).",
+        "risk_tier": "SAFE_READ",
+    }
+    if detail == "macro":
+        result["matched_macros"] = matched_macros
+    return json.dumps(result, indent=2)

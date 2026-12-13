@@ -591,6 +591,7 @@ from src.mcp_tools.analysis import (
     detect_tracking_leaks as detect_tracking_leaks,
     diff_cues as diff_cues,
     find_executor_dependencies as find_executor_dependencies,
+    find_object_refs as find_object_refs,
     find_preset_usages as find_preset_usages,
     find_unused_objects as find_unused_objects,
     generate_song_macro_pack as generate_song_macro_pack,
@@ -630,6 +631,7 @@ from src.mcp_tools.composite import (
     manage_variable as manage_variable,
     playback_action as playback_action,
     query_object_list as query_object_list,
+    relocate_object as relocate_object,
     remove_content as remove_content,
     store_object as store_object,
 )
@@ -767,6 +769,7 @@ from src.mcp_tools.operations import (
     plugin_management as plugin_management,
     programming_action as programming_action,
     remap_fixture_ids as remap_fixture_ids,
+    set_macro_line as set_macro_line,
     system_admin as system_admin,
     update_object as update_object,
     validate_preset_references as validate_preset_references,

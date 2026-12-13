@@ -7,10 +7,18 @@ that live in other tool modules are looked up as ``_srv.<name>`` at call time.
 # ruff: noqa: E501
 
 import json
+import os
 from pathlib import Path
 
 import src.server as _srv
 from src.auth import OAuthScope, require_scope
+from src.commands import (
+    export_object as build_export_object,
+    import_object as build_import_object,
+)
+from src.mcp_tools.file_bridge import read_console_file, remove_console_file, write_console_file
+from src.mcp_tools.import_export import _GMA2_DATA_ROOT
+from src.mcp_tools.macro_xml import parse_macro_export, patch_macro_line, type_folder
 from src.server import (
     _handle_errors,
     mcp,
@@ -1063,3 +1071,183 @@ async def remap_fixture_ids(
             "selected — automated remapping of preset fixture IDs is not supported via telnet."
         )
     }, indent=2)
+
+
+@mcp.tool()
+@require_scope(OAuthScope.PROGRAMMER_WRITE)
+@_handle_errors
+async def set_macro_line(
+    macro_id: int,
+    line_num: int,
+    new_text: str,
+    confirm_destructive: bool = False,
+) -> str:
+    """
+    Edit a single line inside an existing macro (DESTRUCTIVE — modifies the show file).
+
+    grandMA2 has no "edit one macro line" command, so this tool runs the whole
+    safe cycle in one call: export the macro to XML, patch the requested Macroline
+    text on disk, re-import over the same slot, then re-export and verify that
+    exactly one macro holds the new text (anti-duplicate check), and clean up the
+    temp files.
+
+    Args:
+        macro_id: Pool id of the macro to edit (1-based, as shown by list macro).
+        line_num: 1-based line number within the macro.
+        new_text: Replacement text for that macro line (XML-escaped automatically).
+        confirm_destructive: Must be True to execute.
+
+    Returns JSON with:
+    - macro_id, line_num, old_text, new_text
+    - verified: bool (re-export holds exactly one macro with the new text)
+    - duplicate_name_count: occurrences of the macro name in "list macro"
+    - commands_sent: list of commands sent to the console
+    - risk_tier: "DESTRUCTIVE"
+    """
+    if not confirm_destructive:
+        return json.dumps({
+            "blocked": True,
+            "error": (
+                "set_macro_line modifies the show file. "
+                "Set confirm_destructive=True to proceed."
+            ),
+            "detail": (
+                f"Would export Macro {macro_id}, replace line {line_num} with "
+                f"{new_text!r}, re-import over the same slot, and verify that no "
+                "duplicate was created."
+            ),
+            "risk_tier": "DESTRUCTIVE",
+        }, indent=2)
+
+    client = await _srv.get_client()
+
+    info_raw = await client.send_command_with_response(f"Info Macro {macro_id}")
+    if any(x in info_raw.upper() for x in ("NOT FOUND", "DOES NOT EXIST")):
+        return json.dumps({
+            "error": f"Macro {macro_id} not found in current show",
+            "raw_response": info_raw,
+        }, indent=2)
+
+    commands_sent: list[str] = []
+    macro_folder = type_folder("macro")
+
+    # 1. Export the macro to disk (MA2 routes Macro exports to macros/).
+    export_cmd = build_export_object(
+        "Macro", macro_id, "mcp_macro_edit", overwrite=True, noconfirm=True
+    )
+    export_raw = await client.send_command_with_response(export_cmd)
+    commands_sent.append(export_cmd)
+
+    edit_path = os.path.join(_GMA2_DATA_ROOT, macro_folder, "mcp_macro_edit.xml")
+    try:
+        xml_text = await read_console_file(edit_path)
+    except (FileNotFoundError, RuntimeError) as exc:
+        return json.dumps({
+            "error": f"Export file not readable: {edit_path} ({exc})",
+            "raw_response": export_raw,
+        }, indent=2)
+
+    # 2. Parse to get the current line text (report) and validate line_num.
+    macros = parse_macro_export(xml_text)
+    macro = next((m for m in macros if m["id"] == macro_id), None)
+    if macro is None:
+        return json.dumps({
+            "error": f"Macro {macro_id} not present in export file",
+            "raw_response": export_raw,
+        }, indent=2)
+    if not (1 <= line_num <= len(macro["lines"])):
+        return json.dumps({
+            "error": (
+                f"Line {line_num} out of range — Macro {macro_id} has "
+                f"{len(macro['lines'])} line(s)"
+            ),
+        }, indent=2)
+    old_text = macro["lines"][line_num - 1]
+
+    # 3. Patch the line and write it back. patch_macro_line returns BOM-prefixed
+    # text, so write with utf-8 (not utf-8-sig, which would add a second BOM).
+    patched = patch_macro_line(xml_text, macro_id, line_num, new_text)
+    await write_console_file(edit_path, patched)
+    try:
+        reread = await read_console_file(edit_path)
+    except (FileNotFoundError, RuntimeError):
+        reread = ""
+    if not reread.lstrip("\ufeff").startswith("<?xml"):
+        return json.dumps({
+            "error": f"Integrity check failed after writing {edit_path}",
+        }, indent=2)
+
+    # 4. Import over the same slot.
+    import_cmd = build_import_object("mcp_macro_edit", "Macro", macro_id, noconfirm=True)
+    import_raw = await client.send_command_with_response(import_cmd)
+    commands_sent.append(import_cmd)
+    if "error" in import_raw.lower():
+        return json.dumps({
+            "error": "Import of patched macro failed",
+            "raw_response": import_raw,
+        }, indent=2)
+
+    # 5. VERIFY (anti-duplicate): re-export and check exactly one macro with the
+    # new text; also scan "list macro" for accidental name duplicates.
+    verify_cmd = build_export_object(
+        "Macro", macro_id, "mcp_macro_verify", overwrite=True, noconfirm=True
+    )
+    await client.send_command_with_response(verify_cmd)
+    commands_sent.append(verify_cmd)
+
+    verify_path = os.path.join(_GMA2_DATA_ROOT, macro_folder, "mcp_macro_verify.xml")
+    verified = False
+    verify_error: str | None = None
+    try:
+        verify_macros = [
+            m for m in parse_macro_export(await read_console_file(verify_path))
+            if m["id"] == macro_id
+        ]
+    except (FileNotFoundError, RuntimeError) as exc:
+        verify_macros = []
+        verify_error = f"Cannot read verify export: {exc}"
+    if verify_error is None:
+        if len(verify_macros) != 1:
+            verify_error = (
+                f"Verify export holds {len(verify_macros)} macro(s) with id "
+                f"{macro_id} (expected exactly 1)"
+            )
+        elif not (1 <= line_num <= len(verify_macros[0]["lines"])):
+            verify_error = f"Line {line_num} missing from verify export"
+        elif verify_macros[0]["lines"][line_num - 1] != new_text:
+            verify_error = (
+                f"Line {line_num} after import is "
+                f"{verify_macros[0]['lines'][line_num - 1]!r}, expected {new_text!r}"
+            )
+        else:
+            verified = True
+
+    list_cmd = "list macro"
+    list_raw = await client.send_command_with_response(list_cmd)
+    commands_sent.append(list_cmd)
+    macro_name = macro["name"]
+    duplicate_name_count = list_raw.count(macro_name) if macro_name else 0
+
+    # 6. Best-effort cleanup of both temp files (local or VM via bridge).
+    for path in (edit_path, verify_path):
+        await remove_console_file(path)
+
+    result = {
+        "macro_id": macro_id,
+        "line_num": line_num,
+        "macro_name": macro_name,
+        "old_text": old_text,
+        "new_text": new_text,
+        "verified": verified,
+        "duplicate_name_count": duplicate_name_count,
+        "commands_sent": commands_sent,
+        "risk_tier": "DESTRUCTIVE",
+    }
+    if verify_error:
+        result["verify_error"] = verify_error
+    if duplicate_name_count > 1:
+        result["duplicate_warning"] = (
+            f"Macro name {macro_name!r} appears {duplicate_name_count} times in "
+            "'list macro' — a duplicate may have been created elsewhere"
+        )
+    return json.dumps(result, indent=2)
