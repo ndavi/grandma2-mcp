@@ -231,6 +231,8 @@ _OPERATION_MIN_RIGHT: dict[str, MA2Right] = {
     "programming_action":           MA2Right.PROGRAM,
     "set_macro_line":               MA2Right.PROGRAM,
     "relocate_object":              MA2Right.PROGRAM,
+    "release_in_cue":               MA2Right.PROGRAM,
+    "assign_preset_to_cue":         MA2Right.PROGRAM,
     # setup (4) — patch, RDM, plugins, scripting
     "assign_effect_to_executor":    MA2Right.SETUP,
     "rdm_discover":                 MA2Right.SETUP,
@@ -266,10 +268,12 @@ _OPERATION_MIN_RIGHT: dict[str, MA2Right] = {
     # ── Analysis & intelligence tools ───────────────────────────────────
     "find_preset_usages":           MA2Right.NONE,
     "find_object_refs":             MA2Right.NONE,
+    "get_cue_values":               MA2Right.NONE,
     "diff_cues":                    MA2Right.NONE,
     "get_page_map":                 MA2Right.NONE,
     "lint_macro":                   MA2Right.NONE,
     "detect_programmer_contamination": MA2Right.NONE,
+    "get_programmer_state":         MA2Right.NONE,
     "preview_preset_update_impact": MA2Right.NONE,
     "detect_tracking_leaks":        MA2Right.NONE,
     "audit_page_consistency":       MA2Right.NONE,

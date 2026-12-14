@@ -695,6 +695,16 @@ from src.mcp_tools.console_extras import (
     store_world as store_world,
     unlock_console_ui as unlock_console_ui,
 )
+from src.mcp_tools.cue_release import (
+    expand_subfixture_range as expand_subfixture_range,
+    release_in_cue as release_in_cue,
+)
+from src.mcp_tools.cue_values import (
+    find_cue_lines as find_cue_lines,
+    format_cue as format_cue,
+    get_cue_values as get_cue_values,
+    parse_cue_ref as parse_cue_ref,
+)
 from src.mcp_tools.diagnostics import (
     auto_number_cues as auto_number_cues,
     batch_label as batch_label,
@@ -790,6 +800,17 @@ from src.mcp_tools.playback import (
     load_show as load_show,
     new_show as new_show,
     release_executor as release_executor,
+)
+from src.mcp_tools.preset_assign import (
+    assign_preset_to_cue as assign_preset_to_cue,
+    expand_fixture_ids as expand_fixture_ids,
+    has_subfixture_range as has_subfixture_range,
+    parse_cue_snapshot as parse_cue_snapshot,
+)
+from src.mcp_tools.programmer_state import (
+    get_programmer_state as get_programmer_state,
+    parse_listvar as parse_listvar,
+    parse_oops as parse_oops,
 )
 from src.mcp_tools.programming import (
     _parse_preset_tree_list as _parse_preset_tree_list,
