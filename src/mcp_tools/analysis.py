@@ -81,7 +81,7 @@ async def find_preset_usages(
         seq_ids = [s.sequence_id for s in snap.sequences[:max_sequences] if hasattr(s, "sequence_id")]
     if not seq_ids:
         raw = await client.send_command_with_response("list sequence")
-        for m in re.finditer(r"^\s*(\d+)\s", raw, re.MULTILINE):
+        for m in re.finditer(r"^\s*(?:[A-Za-z]+\s+)?(\d+)\s", raw, re.MULTILINE):
             seq_ids.append(int(m.group(1)))
             if len(seq_ids) >= max_sequences:
                 break
@@ -955,7 +955,7 @@ async def trace_attribute_lineage(
         sequence_ids = [seq.id for seq in snap.sequences[:max_sequences] if hasattr(seq, "id")]
     if not sequence_ids:
         raw = await client.send_command_with_response("list sequence")
-        for match in re.finditer(r"^\s*(\d+)\s", raw, re.MULTILINE):
+        for match in re.finditer(r"^\s*(?:[A-Za-z]+\s+)?(\d+)\s", raw, re.MULTILINE):
             sequence_ids.append(int(match.group(1)))
             if len(sequence_ids) >= max_sequences:
                 break
@@ -1147,7 +1147,7 @@ async def find_unused_objects(
     if object_type == "sequence":
         raw = await client.send_command_with_response("list sequence")
         seq_ids: list[int] = []
-        for match in re.finditer(r"^\s*(\d+)\s*(.*)$", raw, re.MULTILINE):
+        for match in re.finditer(r"^\s*(?:[A-Za-z]+\s+)?(\d+)\s*(.*)$", raw, re.MULTILINE):
             seq_ids.append(int(match.group(1)))
             if len(seq_ids) >= max_objects:
                 break
@@ -1167,7 +1167,7 @@ async def find_unused_objects(
     elif object_type == "macro":
         raw = await client.send_command_with_response("list macro")
         macro_ids: list[int] = []
-        for match in re.finditer(r"^\s*(\d+)\s", raw, re.MULTILINE):
+        for match in re.finditer(r"^\s*(?:[A-Za-z]+\s+)?(\d+)\s", raw, re.MULTILINE):
             macro_ids.append(int(match.group(1)))
             if len(macro_ids) >= max_objects:
                 break

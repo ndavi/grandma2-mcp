@@ -334,7 +334,8 @@ class GMA2TelnetClient:
             # Check for known error patterns in the login response
             if response:
                 text = (response.decode("utf-8", errors="replace") if isinstance(response, bytes) else response).lower()
-                _ERROR_PATTERNS = ("error #", "login failed", "invalid", "denied", "not allowed")
+                # "incorrect" covers the console's "Login incorrect" reply (found live 2026-12-14)
+                _ERROR_PATTERNS = ("error #", "login failed", "login incorrect", "incorrect", "invalid", "denied", "not allowed")
                 for pattern in _ERROR_PATTERNS:
                     if pattern in text:
                         logger.error("Login rejected — response contains %r: %s", pattern, text.strip())
