@@ -8,6 +8,7 @@ that live in other tool modules are looked up as ``_srv.<name>`` at call time.
 
 import json
 import os
+import re
 from pathlib import Path
 
 import src.server as _srv
@@ -16,6 +17,7 @@ from src.commands import (
     export_object as build_export_object,
     import_object as build_import_object,
 )
+from src.console_feedback import strip_ansi
 from src.mcp_tools.file_bridge import read_console_file, remove_console_file, write_console_file
 from src.mcp_tools.import_export import _GMA2_DATA_ROOT
 from src.mcp_tools.macro_xml import parse_macro_export, patch_macro_line, type_folder
@@ -31,74 +33,97 @@ from src.server import (
 # ============================================================
 
 
+# `list fixture` data rows (live-verified shape, ANSI stripped) start with the
+# keyword "Fixture" and carry the DMX patch as ONE "U.AAA" token followed by
+# the Params column (No/Yes) — e.g. THK live 3.9.63:
+#   Fixture     1 DALLE 1    1   -   11 0_DALLE LED MASTER THK   150.480  No   0.00 ...
+# Unpatched fixtures show "(-)" in the patch column; sub-fixture ids (61.2)
+# parse as float. The patch+Params anchor is the unambiguous token pair (same
+# strategy as ui._parse_fixture_rows).
+_FIXTURE_PATCH_RE = re.compile(
+    r"^Fixture\s+(?P<id>\d+(?:\.\d+)?)\s+.*?\s(?P<patch>\d+\.\d+|\(-\))\s+(?:No|Yes)\b"
+)
+
+
 @mcp.tool()
 @require_scope(OAuthScope.DISCOVER)
 @_handle_errors
 async def detect_dmx_address_conflicts(universe_id: int | None = None) -> str:
     """
-    Scan the patch for DMX address conflicts — fixtures sharing overlapping channel ranges.
+    Scan the patch for DMX address conflicts — two patched fixtures starting
+    at the same universe + address.
 
-    Queries list_universes and list_fixtures to build a channel-occupancy map,
-    then reports any fixtures whose DMX footprint overlaps with another fixture on
-    the same universe. Safe to run before any patching operation or during a show
-    health check.
+    Queries `list fixture`, parses each row's DMX patch (U.AAA) and reports
+    any fixtures sharing a start address with another fixture on the same
+    universe. The listing carries no per-fixture channel count, so partial
+    footprint overlaps (different start addresses) are not detected. Safe to
+    run before any patching operation or during a show health check.
 
     Args:
         universe_id: Check only this universe (1-based). If None, checks all universes.
 
     Returns JSON with:
-    - conflicts: list of {universe, fixture_a, fixture_b, overlap_channels}
+    - conflicts: list of {universe, fixture_a, fixture_b, address}
     - clean_universes: list of universe IDs with no conflicts
     - total_fixtures_checked: int
     """
     client = await _srv.get_client()
-    # Get all fixture data
     raw_fixtures = await client.send_command_with_response("List Fixture")
 
-    # Build occupancy map: universe -> {channel: fixture_id}
-    occupancy: dict[int, dict[int, dict]] = {}
-    conflicts = []
+    # MA2 telnet output carries ANSI colour codes — strip them before parsing
+    # (the old parser matched nothing on them, audit 2026-12-14).
+    text = strip_ansi(raw_fixtures)
 
-    # Parse fixtures from raw response (simplified — real implementation would use prompt_parser)
-    lines = [ln.strip() for ln in raw_fixtures.splitlines() if ln.strip() and not ln.startswith("Fixture")]
-
+    # Occupancy map: (universe, start address) -> first fixture found there.
+    occupancy: dict[tuple[int, int], int | float] = {}
+    conflicts: list[dict] = []
+    universes_seen: set[int] = set()
     fixtures_checked = 0
-    for line in lines:
-        parts = line.split()
-        if len(parts) >= 4:
-            try:
-                fixture_id = int(parts[0])
-                univ = int(parts[-2]) if parts[-2].isdigit() else None
-                addr = int(parts[-1]) if parts[-1].isdigit() else None
-                if univ is None or addr is None:
-                    continue
-                if universe_id is not None and univ != universe_id:
-                    continue
-                fixtures_checked += 1
-                if univ not in occupancy:
-                    occupancy[univ] = {}
-                if addr in occupancy[univ]:
-                    conflicts.append({
-                        "universe": univ,
-                        "fixture_a": occupancy[univ][addr],
-                        "fixture_b": fixture_id,
-                        "channel": addr
-                    })
-                else:
-                    occupancy[univ][addr] = fixture_id
-            except (ValueError, IndexError):
-                continue
 
-    clean_universes = [u for u in occupancy if not any(c["universe"] == u for c in conflicts)]
+    for line in text.splitlines():
+        match = _FIXTURE_PATCH_RE.match(line.strip())
+        if match is None:
+            continue
+        patch = match.group("patch")
+        if patch == "(-)":
+            continue  # unpatched fixture — no DMX footprint to conflict
+        univ_s, _, addr_s = patch.partition(".")
+        univ, addr = int(univ_s), int(addr_s)
+        if universe_id is not None and univ != universe_id:
+            continue
+        raw_id = match.group("id")
+        fixture_id: int | float = int(raw_id) if "." not in raw_id else float(raw_id)
+        fixtures_checked += 1
+        universes_seen.add(univ)
+        key = (univ, addr)
+        if key in occupancy:
+            conflicts.append({
+                "universe": univ,
+                "fixture_a": occupancy[key],
+                "fixture_b": fixture_id,
+                "address": addr,
+            })
+        else:
+            occupancy[key] = fixture_id
 
-    return json.dumps({
+    clean_universes = sorted(universes_seen - {c["universe"] for c in conflicts})
+
+    result = {
         "conflicts": conflicts,
         "clean_universes": clean_universes,
         "total_fixtures_checked": fixtures_checked,
         "universe_filter": universe_id,
         "status": "PASS" if not conflicts else "FAIL",
-        "raw_fixture_response": raw_fixtures[:500]
-    }, indent=2)
+        "raw_fixture_response": raw_fixtures[:500],
+    }
+    if fixtures_checked == 0:
+        # Never pass silently on an unparsed patch (the original bug: every
+        # row was filtered out and the tool reported 0 fixtures, PASS).
+        result["warning"] = (
+            "No patched fixture row parsed from 'List Fixture' — check "
+            "raw_fixture_response (console error, empty patch, or changed output format)"
+        )
+    return json.dumps(result, indent=2)
 
 
 @mcp.tool()
